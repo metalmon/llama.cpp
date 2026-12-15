@@ -820,7 +820,9 @@ struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, false, oo
 
                     const half2 * src;
                     if constexpr (use_sparse) {
-                        const int64_t i_KV = max(indices[k_VKQ_0 + min(i, i_sup - 1)], 0);
+                        // the padding rows re-read the last listed row, clamp the offset: i_sup is not
+                        // guaranteed positive by the signature, only by the loops in the callers
+                        const int64_t i_KV = max(indices[k_VKQ_0 + max(min(i, i_sup - 1), 0)], 0);
                         src = KV + i_KV*stride_KV + k*cpy_ne;
                     } else if (!oob_check || i < i_sup) {
                         if constexpr (KV_indirection) {
@@ -895,7 +897,9 @@ struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, false, oo
 
                     const half2 * src;
                     if constexpr (use_sparse) {
-                        const int64_t i_KV = max(indices[k_VKQ_0 + min(i, i_sup - 1)], 0);
+                        // the padding rows re-read the last listed row, clamp the offset: i_sup is not
+                        // guaranteed positive by the signature, only by the loops in the callers
+                        const int64_t i_KV = max(indices[k_VKQ_0 + max(min(i, i_sup - 1), 0)], 0);
                         src = KV + i_KV*stride_KV + k*h2_per_chunk;
                     } else if (!oob_check || i < i_sup) {
                         if constexpr (KV_indirection) {
