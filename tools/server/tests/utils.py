@@ -3,6 +3,7 @@
 
 # type: ignore[reportUnusedImport]
 
+import signal
 import subprocess
 import os
 
@@ -124,6 +125,9 @@ class ServerProcess:
     cache_ram: int | None = None
     ctx_checkpoints_dir: str | None = None
     ctx_checkpoints_ram: int | None = None
+    cache_disk: str | None = None
+    cache_disk_max_size: int | None = None
+    cache_disk_min_tokens: int | None = None
     override_kv: str | None = None
     no_cache_idle_slots: bool = False
     log_path: str | None = None
@@ -313,6 +317,12 @@ class ServerProcess:
             server_args.extend(["--ctx-checkpoints-dir", self.ctx_checkpoints_dir])
         if self.ctx_checkpoints_ram is not None:
             server_args.extend(["--ctx-checkpoints-ram", self.ctx_checkpoints_ram])
+        if self.cache_disk is not None:
+            server_args.extend(["--cache-disk", self.cache_disk])
+        if self.cache_disk_max_size is not None:
+            server_args.extend(["--cache-disk-max-size", self.cache_disk_max_size])
+        if self.cache_disk_min_tokens is not None:
+            server_args.extend(["--cache-disk-min-tokens", self.cache_disk_min_tokens])
         if self.override_kv:
             server_args.extend(["--override-kv", self.override_kv])
         if self.no_cache_idle_slots:
@@ -392,16 +402,7 @@ class ServerProcess:
         if self in server_instances:
             server_instances.remove(self)
         if self.process:
-            print(f"Stopping server with pid={self.process.pid}")
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                print(f"Server pid={self.process.pid} did not terminate in time, killing")
-                self.process.kill()
-                self.process.wait(timeout=5)
-            except Exception as e:
-                print(f"Error waiting for server: {e}")
+            terminate_process(self.process, ctrl_break=self.share_console)
             self.process = None
         if hasattr(self, '_log') and self._log != sys.stdout:
             self._log.close()
@@ -567,6 +568,58 @@ class ServerProcess:
 
 
 server_instances: Set[ServerProcess] = set()
+
+
+class SharedServer:
+    def __init__(self, key: tuple, process: subprocess.Popen):
+        self.key = key
+        self.process = process
+
+
+shared_server: SharedServer | None = None
+
+
+def terminate_process(process: subprocess.Popen, ctrl_break: bool = False) -> None:
+    print(f"Stopping server with pid={process.pid}")
+    # terminate() kills the process on Windows, the console event lets the server shut down cleanly
+    if sys.platform == "win32" and ctrl_break:
+        process.send_signal(signal.CTRL_BREAK_EVENT)
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        print(f"Server pid={process.pid} did not terminate in time, killing")
+        process.kill()
+        process.wait(timeout=5)
+    except Exception as e:
+        print(f"Error waiting for server: {e}")
+
+
+def stop_shared_server() -> None:
+    global shared_server
+    if shared_server is None:
+        return
+    server, shared_server = shared_server, None
+    terminate_process(server.process)
+
+# tiny decision models for the /v1/systemone tests, by decision type, see ServerPreset.tinydecision()
+TINY_DECISION_MODELS = {
+    "lfm3-d1":                 "ggml-org-dev/tiny-d1-2B-for-testing-GGUF:Q4_0",
+    "lfm3-d1-omni":            "ggml-org-dev/tiny-d1-Omni-2B-for-testing-GGUF:Q4_0",
+    "lfm2-d1":                 "ggml-org-dev/tiny-d1-3B-for-testing-GGUF:Q4_0",
+    "lfm2-d1-omni":            "ggml-org-dev/tiny-d1-omni-600M-for-testing-GGUF:Q4_0",
+    "lev":                     "ggml-org-dev/tiny-lev-for-testing-GGUF:Q4_0",
+    "kev":                     "ggml-org-dev/tiny-kev-4b-for-testing-GGUF:Q4_0",
+    "nimble":                  "ggml-org-dev/tiny-Bespoke-Nimble-9B-v3-for-testing-GGUF:Q4_0",
+    "pplx-decider":            "ggml-org-dev/tiny-pplx-decider-v1-27b-for-testing-GGUF:Q4_0",
+    "vllm-d3":                 "ggml-org-dev/tiny-d3-nano-for-testing-GGUF:Q4_0",
+    "h2o-lightning":           "ggml-org-dev/tiny-h2o-lightning-4b-for-testing-GGUF:Q4_0",
+    "vllm-decision2":          "ggml-org-dev/tiny-Decision-2.0-Kai-0.6B-for-testing-GGUF:Q4_0",
+    "granite-switch":          "ggml-org-dev/tiny-granite-switch-4.1-8b-for-testing-GGUF:Q4_0",
+    "clef":                    "ggml-org-dev/tiny-clef-for-testing-GGUF:Q4_0",
+    "openbmb-minicpm-ocr-jev": "ggml-org-dev/tiny-MiniCPM-OCR-Jev-for-testing-GGUF:Q4_0",
+}
 
 
 class ServerPreset:

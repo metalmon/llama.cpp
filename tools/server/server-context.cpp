@@ -381,8 +381,8 @@ struct server_slot {
         return true;
     }
 
-    bool prompt_load(server_prompt_cache & prompt_cache, const server_tokens & tokens) {
-        bool res = prompt_cache.load(prompt, tokens, ctx_tgt, ctx_dft, id);
+    bool prompt_load(server_prompt_cache & prompt_cache, const server_tokens & tokens, const std::vector<common_adapter_lora_info> & lora_new) {
+        bool res = prompt_cache.load(prompt, tokens, lora_new, ctx_tgt, ctx_dft, id, n_ctx);
         if (!res) {
             SLT_WRN(*this, "%s", "failed to load prompt from cache\n");
         }
@@ -1233,7 +1233,24 @@ private:
 
     int64_t t_last_load_progress_ms = 0;
 
+    // keeps the prompts for the next start, the idle slots included
+    void flush_prompt_cache() {
+        if (!prompt_cache || !prompt_cache->disk) {
+            return;
+        }
+
+        for (auto & slot : slots) {
+            if (!slot.is_processing()) {
+                slot.prompt_save(*prompt_cache);
+            }
+        }
+
+        prompt_cache->flush_to_disk();
+    }
+
     void destroy() {
+        flush_prompt_cache();
+
         spec.reset();
 
         smpl_spf.reset();
@@ -1872,8 +1889,25 @@ private:
             SRV_TRC("%s", "use `--cache-ram 0` to disable the prompt cache\n");
 
             prompt_cache = std::make_unique<server_prompt_cache>(params_base.cache_ram_mib, n_ctx);
+
+            if (!params_base.cache_disk_path.empty()) {
+                const size_t limit_size = 1024ull*1024ull*(params_base.cache_disk_max_size_mib < 0 ? 0 : params_base.cache_disk_max_size_mib);
+
+                SRV_WRN("%s", "--cache-disk is experimental, its behavior and file format can change in the future\n");
+
+                const auto id_tgt = llama_state_seq_compat_id(ctx_tgt);
+                const auto id_dft = ctx_dft ? std::optional<uint64_t>(llama_state_seq_compat_id(ctx_dft)) : std::nullopt;
+                prompt_cache->disk = std::make_unique<server_prompt_cache_disk>(
+                        params_base.cache_disk_path, server_prompt_cache_disk_compat(params_base, id_tgt, id_dft), limit_size, mctx != nullptr);
+                prompt_cache->disk->min_tokens = params_base.cache_disk_min_tokens;
+                prompt_cache->disk->lora       = params_base.lora_adapters;
+            }
         } else {
             SRV_TRC("%s", "prompt cache is disabled - use `--cache-ram N` to enable it\n");
+
+            if (!params_base.cache_disk_path.empty()) {
+                SRV_WRN("%s", "--cache-disk needs the prompt cache, it is ignored\n");
+            }
         }
         SRV_TRC("%s", "for more info see https://github.com/ggml-org/llama.cpp/pull/16391\n");
 
@@ -2093,7 +2127,7 @@ private:
     std::vector<server_slot_info> get_slot_infos() const {
         std::vector<server_slot_info> res;
         for (const server_slot & slot : slots) {
-            res.push_back({ slot.id, slot.task.get(), slot.is_processing(), slot.t_last_used, &slot.prompt });
+            res.push_back({ slot.id, slot.task.get(), slot.is_processing(), slot.t_last_used, &slot.prompt, slot.n_ctx });
         }
         return res;
     }
@@ -2106,7 +2140,7 @@ private:
 
         slot.prompt_save(*prompt_cache);
 
-        bool loaded = slot.prompt_load(*prompt_cache, task.tokens);
+        bool loaded = slot.prompt_load(*prompt_cache, task.tokens, slot.lora);
 
         if (!loaded) {
             // a failed restore leaves the sequence in an unknown state, so its tokens no longer describe it
@@ -2117,7 +2151,7 @@ private:
             const uint64_t id_wanted = prompt_cache->id_failed;
 
             while (!loaded && prompt_cache->contains(id_wanted) && try_clear_idle_slots()) {
-                loaded = slot.prompt_load(*prompt_cache, task.tokens);
+                loaded = slot.prompt_load(*prompt_cache, task.tokens, slot.lora);
             }
 
             if (!loaded) {
@@ -2241,6 +2275,17 @@ private:
             } else {
                 SLT_DBG(slot, "alora %zu activated starting at %zu\n", enabled_ids[0], alora_invocation_start);
                 slot.alora_invocation_start = alora_invocation_start;
+            }
+        }
+
+        slot.prompt.lora = slot.lora;
+
+        slot.prompt.n_system = -1;
+        slot.prompt.last_user_pos = task.params.message_spans.last_user_message_pos();
+        for (const auto & span : task.params.message_spans.spans) {
+            if (span.role == COMMON_CHAT_ROLE_USER) {
+                slot.prompt.n_system = (int32_t) span.pos;
+                break;
             }
         }
 
@@ -3540,6 +3585,10 @@ private:
                     res->n_processing_slots  = n_processing_slots;
                     res->n_tasks_deferred    = queue_tasks.queue_tasks_deferred_size();
                     res->metrics             = metrics;
+
+                    if (prompt_cache && prompt_cache->disk) {
+                        res->cache_disk = prompt_cache->disk->get_stats();
+                    }
 
                     if (task.metrics_reset_bucket) {
                         metrics.reset_bucket();
