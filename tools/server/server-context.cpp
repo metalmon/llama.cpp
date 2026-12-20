@@ -2155,7 +2155,7 @@ private:
             info.is_running = slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_DONE_PROMPT || slot.state == SLOT_STATE_GENERATING;
             info.is_paused = slot.state == SLOT_STATE_PREEMPTED;
             info.is_alora = lora_all_alora(slot.lora);
-            info.is_text_only = slot.prompt.tokens.n_media() == 0;
+            info.is_text_only = !slot.prompt.tokens.has_media();
             info.audio_wait = slot.audio_wait;
             info.preempt_epoch = slot.preempt_epoch;
             info.n_preempt_tokens = (int32_t) slot.preempt_tokens.size();
@@ -5819,6 +5819,7 @@ private:
             case SLOT_STATE_PROCESSING_PROMPT: return "prompt";
             case SLOT_STATE_DONE_PROMPT:       return "prompt_done";
             case SLOT_STATE_GENERATING:        return "generating";
+            case SLOT_STATE_PREEMPTED:         return "preempted";
         }
         return "unknown";
     }

@@ -958,6 +958,7 @@ size_t server_tokens::get_common_prefix_lower(const std::vector<prefix_hash> & b
     }
 
     return n;
+}
 
 server_tokens::prompt_hash server_tokens::get_hash() const {
     std::string buf;

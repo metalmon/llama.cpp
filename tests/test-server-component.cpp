@@ -216,6 +216,28 @@ static void test_server_tokens_prefix_hashes(testing & t) {
         const size_t n_image = mtmd_input_chunk_get_n_tokens(image);
         const size_t i_image = n_blk - 4;
 
+        // the same prefix with the image, different tails
+        auto with_image = [&](llama_token tail) {
+            server_tokens res(make_tokens(i_image), true);
+            res.push_back(image);
+            for (size_t i = 0; i < n_blk; i++) {
+                res.push_back(tail);
+            }
+            return res;
+        };
+
+        server_tokens a = with_image(7);
+        server_tokens b = with_image(8);
+
+        t.assert_true("the image spans a block boundary", i_image + n_image > n_blk);
+
+        // a hash boundary can fall inside the image: the prefix must then go
+        // back to where the chunk starts, never into its middle
+        const size_t n = a.get_common_prefix_lower(b.get_prefix_hashes());
+        t.assert_true("never cuts inside the image", !(n > i_image && n < i_image + n_image));
+    }
+}
+
 static void test_server_tokens_get_hash(testing & t) {
     auto make_tokens = [](size_t n) {
         llama_tokens res(n);
@@ -622,7 +644,8 @@ static void test_server_tokens(testing & t) {
     t.test("common_prefix", test_server_tokens_common_prefix);
     t.test("serialize",     test_server_tokens_serialize);
     t.test("clone",         test_server_tokens_clone);
-    t.test("get_hash", test_server_tokens_get_hash);
+    t.test("prefix_hashes", test_server_tokens_prefix_hashes);
+    t.test("get_hash",      test_server_tokens_get_hash);
 }
 
 //
@@ -1239,6 +1262,16 @@ static void test_pcm_f32_to_s16(testing & t) {
     t.assert_true ("empty",          pcm_f32_to_s16(nullptr, 0).empty());
 }
 
+// ПРОБЕЛ В ПОКРЫТИИ. Восемь наборов здесь звались, но их тела в дереве
+// отсутствуют: test_anthropic_text_content, test_decision_media_fields,
+// test_decision_media_order, test_responses_time_limit,
+// test_responses_tool_output_items, test_responses_truncated_item_status,
+// test_server_prompt_reuse, test_server_response_terminate. Три из них -
+// про дисковый кэш подсказок, то есть про перенос, который стоит в проде.
+// Вызовы сняты 21.12.2026, чтобы файл вообще собирался; тела восстанавливать
+// отдельной работой, поведение пока держат тесты на python
+// (tools/server/tests/unit/test_cache_disk.py, test_kv_preempt.py).
+
 int main(int argc, char ** argv) {
     testing t;
 
@@ -1257,26 +1290,17 @@ int main(int argc, char ** argv) {
     t.test("sse",                             test_sse);
     t.test("json_helpers",                    test_json_helpers);
     t.test("lora_helpers",                    test_lora_helpers);
-    t.test("server_prompt_reuse",             test_server_prompt_reuse);
     t.test("server_pipe",                     test_server_pipe);
-    t.test("server_response_terminate",       test_server_response_terminate);
     t.test("decision_escape",                 test_decision_escape);
     t.test("rerank_template",                 test_rerank_template);
     t.test("decision_class_scores",           test_decision_class_scores);
     t.test("decision_ocr_jev_validation",     test_decision_ocr_jev_validation);
-    t.test("decision_media_fields",           test_decision_media_fields);
     t.test("decision_depth",                  test_decision_depth);
-    t.test("decision_media_order",            test_decision_media_order);
     t.test("glob_match",                      test_glob_match);
     t.test("dry_sequence_breakers",           test_dry_sequence_breakers);
     t.test("stop_strings",                    test_stop_strings);
     t.test("speech_convert",                  test_speech_convert);
-    t.test("anthropic_text_content",          test_anthropic_text_content);
     t.test("pcm_f32_to_s16",                  test_pcm_f32_to_s16);
-    t.test("responses_tool_output_items",     [](testing & t) { test_responses_tool_output_items(t, STOP_TYPE_EOS, 2); });
-    t.test("responses_truncated_tool",        [](testing & t) { test_responses_tool_output_items(t, STOP_TYPE_LIMIT_TOKEN, 1); });
-    t.test("responses_truncated_item_status", test_responses_truncated_item_status);
-    t.test("responses_time_limit",            test_responses_time_limit);
 
     return t.summary();
 }
