@@ -805,7 +805,11 @@ void llama_memory_recurrent::state_write(llama_io_write_i & io, llama_seq_id seq
     GGML_UNUSED(flags);
 
     if (io.layout_only()) {
-        io.write(&rs_replay, sizeof(rs_replay));
+        // upstream records cparams.rs_replay here: the layout of the recurrent
+        // state depends on whether rollback replays kept tokens (#31669). This
+        // tree has no replay at all, so there is nothing to record and the
+        // signature is one byte shorter. Keep it that way rather than writing a
+        // constant: a constant would claim a property the tree does not have.
         state_write_data(io, {});
         return;
     }
