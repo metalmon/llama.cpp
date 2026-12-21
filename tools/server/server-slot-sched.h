@@ -204,12 +204,19 @@ struct server_prompt_cache {
     // n_ctx_slot: longer prompts are not loaded from the disk
     bool load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot, int32_t n_ctx_slot);
 
+    // true if load() can find a better starting point than `prompt`, in the RAM or on disk
+    bool has_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int32_t n_ctx_slot) const;
+
     void update();
 
     // saves all the states to disk, they stay in the RAM
     void flush_to_disk();
 
 private:
+    // the most similar cached prompt that also preserves the most context, states.cend() if none is better
+    // lcp and f_keep_best come back as the best match found, so the disk tier can be asked to beat it
+    std::list<server_prompt_cache_state>::const_iterator find_better(const server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, int & lcp, float & f_keep_best) const;
+
     void save_to_disk(const server_prompt_cache_state & state);
 
     void pop_oldest();
@@ -253,7 +260,9 @@ struct server_slot_sched {
     std::vector<int> get_free_slots(const std::vector<server_slot_info> & slots, size_t n_slots_needed, int exclude_id_slot) const;
 
     // no slot while a request is paused
-    server_slot_plan select(const std::vector<server_slot_info> & slots, const server_task & task) const;
+    // lora: the lora config of the task
+    // prompt_cache: nullptr if disabled - it is asked whether the cache holds a better start than the chosen slot
+    server_slot_plan select(const std::vector<server_slot_info> & slots, const server_task & task, const std::vector<common_adapter_lora_info> & lora, const server_prompt_cache * prompt_cache) const;
 
     // the KV cache is full: the request to pause so that the token of the slot `id_failed` can get a cell, -1 if none can be paused
     // n_undecoded: for each slot, the tokens in the batch that are not decoded yet, so they have no cells
